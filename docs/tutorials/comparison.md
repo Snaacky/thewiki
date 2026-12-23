@@ -9,12 +9,6 @@ image: /static/comparison/kevin.gif
 Quality comparisons allow you to evaluate different video sources/releases and identify differences in visual quality, helping determine which source provides the best experience.  
 This guide covers how to set up and use [VSView](https://jaded-encoding-thaumaturgy.github.io/vs-view/) with [VapourSynth](https://github.com/vapoursynth/vapoursynth) to create accurate comparisons.
 
-!!! VSPreview is deprecated
-
-As of May 13th 2026, VSPreview has been archived and will no longer receive updates. Fresh installations require manual modifications to function correctly, and compatibility with third-party services such as slow.pics is not guaranteed indefinitely.  
-As such, this guide now exclusively covers VSView.
-!!!
-
 ## Installing
 
 +++ uv [!badge icon=":heart:" variant="info"]
@@ -27,7 +21,7 @@ As such, this guide now exclusively covers VSView.
 
 - Paste the command below and hit enter again to install all the dependencies.
 ```py
-uv pip install vsview[recommended] vsjetpack[full] awsmfunc vsfpng
+uv pip install vsview[full] vsjetpack[full] awsmfunc vsfpng lvsfunc --extra-index-url https://jaded-encoding-thaumaturgy.github.io/vs-wheels/simple
 ```
 
 +++ pip
@@ -36,9 +30,14 @@ uv pip install vsview[recommended] vsjetpack[full] awsmfunc vsfpng
 
 - Open your terminal, paste the command below, and hit enter to install all the dependencies.
 ```py
-pip install vsview[recommended] vsjetpack[full] awsmfunc vsfpng
+pip install vsview[full] vsjetpack[full] awsmfunc vsfpng lvsfunc --extra-index-url https://jaded-encoding-thaumaturgy.github.io/vs-wheels/simple
 ```
 +++
+
+!!! December 2026 Update
+
+The initial script and many of the filters below have been updated, make sure you update your existing scripts accordingly.
+!!!
 
 
 ## Scripting
@@ -46,40 +45,6 @@ pip install vsview[recommended] vsjetpack[full] awsmfunc vsfpng
 In order to create a comparison, you will need to create a VapourSynth script.
 
 Create a file called `comp.py`. Launch it in your favorite text editor and add sections as desired:
-
-!!! Coming from VSPreview?
-
-VSPreview scripts need a few modifications to function with VSView.
-
-==- Migration steps
-#### 1. Update the `vstools` import
-
-Remove `set_output` from the `vstools` import:
-
-```diff
-- from vstools import vs, core, depth, set_output, PropEnum, Matrix, Transfer, Primaries, ColorRange, FieldBased
-+ from vstools import vs, core, depth, Matrix, Transfer, Primaries, ColorRange, FieldBased
-```
-
-#### 2. Add the `vsview` import
-
-Add the following line:
-
-```diff
-+ from vsview import set_output
-```
-
-#### 3. Update `set_output()` usage
-
-Remove the `name=` argument:
-
-```diff
-- set_output(clip1, name=source1)
-+ set_output(clip1, source1)
-```
-After these changes, your VSPreview script should be compatible with VSView.
-==- 
-!!!
 
 ==- :icon-file-code: Initial script [!badge variant="danger" text="Required"]
 
@@ -91,7 +56,8 @@ Make sure to comment (add `##` to the beginning of the line) and uncomment lines
 
 ```py
 ## Dependencies: Allows VSView to run [required; do not remove]
-from vstools import vs, core, depth, Matrix, Transfer, Primaries, ColorRange, FieldBased, ChromaLocation
+from pathlib import Path
+from vstools import vs, core, depth, Matrix, Transfer, Primaries, Range, FieldBased, ChromaLocation, join, Timecodes
 from vssource import FFMS2, LSMAS
 from vskernels import Point, EwaLanczosSharp, Hermite
 from vsdeinterlace import vfm, vdecimate
@@ -100,11 +66,13 @@ from awsmfunc.types.placebo import PlaceboTonemapFunction as Tonemap
 from awsmfunc.types.placebo import PlaceboGamutMapping as Gamut
 from awsmfunc.types.placebo import PlaceboTonemapOpts
 from vsview import set_output
+ewalanczossharp = EwaLanczosSharp()
+ewalanczossharp.scale_function = core.vszip.Resample
 
-## File paths: Hold Shift and Right-click your file, select copy as path, and paste it here. Change LSMAS to FFMS2 if you encounter any issues
-clip1 = LSMAS.source(r"C:\Paste\File\Path\Here.mkv")
-clip2 = LSMAS.source(r"C:\Paste\File\Path\Here.mkv")
-clip3 = LSMAS.source(r"C:\Paste\File\Path\Here.mkv")
+## File paths: Hold Shift and Right-click your file, select copy as path, and paste it here. Change FFMS2 to LSMAS if you encounter any issues
+clip1 = FFMS2.source(r"C:\Paste\File\Path\Here.mkv")
+clip2 = FFMS2.source(r"C:\Paste\File\Path\Here.mkv")
+clip3 = FFMS2.source(r"C:\Paste\File\Path\Here.mkv")
 
 ## Source: Name of the source
 source1 = "FirstSourceName"
@@ -129,16 +97,60 @@ Section             | Description
 **Source**          | The source name. This should be the name of the encoder (*not* muxer) or the specific source used for untouched releases (e.g. Beatrice-Raws, JPN BD, DSNP)
 **Output**          | Parameter that allows clips to appear in VSView
 ==-
+==- VFR Handling [!badge variant="secondary" text="Optional"]
+
+If one of your sources is VFR, you need to make a some adjustments for it to sync correctly.
+
+#### 1. Generate timecodes when indexing
+
+Replace the FFMS2.source line:
+
+```python
+clip1 = FFMS2.source(r"C:\Paste\File\Path\Here.mkv")
+```
+
+With the following:
+
+```python
+clip1_path = r"C:\Paste\File\Path\Here.mkv"
+timecodes_file = Path.cwd() / "timecodes" / f"{Path(clip1_path).stem}_timecodes.txt"
+clip1 = FFMS2.source(clip1_path)
+if not timecodes_file.is_file():
+    timecodes_file.parent.mkdir(parents=True, exist_ok=True)
+    timecodes = Timecodes.from_clip(clip1)
+    timecodes.to_file(timecodes_file)
+else:
+    timecodes = Timecodes.from_file(timecodes_file, clip1)
+```
+
+#### 2. Use timecodes in set_output
+
+Replace the set_output line:
+
+```python
+set_output(clip1, source1)
+```
+
+With the following:
+
+```python
+set_output(clip1, source1, framedurs=timecodes)
+```
+
+This will generate a timecodes file and store it in `timecodes/filename_timecodes.txt`. The first run may take a few minutes to generate.
+When dealing with VFR content make sure all your frames are in sync before uploading.
+
+==-
 
 ## Filters
 
 !!!warning
-Note the order of the following filters. All 3 *(Required)* options **must** be used, and the filters under each *(Required)* section **must** be placed in that order in your script.
+Note the order of the following filters. They **must** be used in the exact order shown, and the Subsampling filter **must** be used.
 !!!
 
 ### Inverse Telecine
 
-Quick inverse telecine filter for converting telecined clips (usually 30 fps interlaced video) back to the original framerate (24 fps progressive).
+IVTC filter to convert telecined clips (usually 30 fps interlaced video) to the original framerate (24 fps progressive).
 
 ```py
 clip1 = vdecimate(vfm(clip1))
@@ -146,44 +158,27 @@ clip1 = vdecimate(vfm(clip1))
 
 ### FieldBased
 
-Properly tags progressive content in interlaced container as progressive for correct chroma upscaling.
+Tags progressive content in interlaced container as progressive for correct chroma upscaling.
 
 ```py
 clip1 = FieldBased.PROGRESSIVE.apply(clip1)
 ```
 
-## Subsampling [!badge variant="danger" text="(Required)"]
+### Chroma Location
 
-Converts clips to 4:4:4 chroma subsampling.
+Changes the chroma location, only use when the source has incorrect metadata.
 
 ```py
-clip1 = EwaLanczosSharp().scale(clip1, format=vs.YUV444PS, antiring=0.6)
+clip1 = ChromaLocation.CENTER.apply(clip1)
 ```
 
-!!!warning
-This is currently broken on Nvidia with more than 2 sources unless you manually upgrade vs-placebo
+## Subsampling [!badge variant="danger" text="(Required)"]
 
-==- Installation instructions
+Converts the clip to 444, upscaling the chroma planes with EwaLanczosSharp antiring=0.6 (to match mpv high-quality). Do not use if your clip is already 444.
 
-1. Make sure you're logged into GitHub, then download and extract the fixed [libvs_placebo.dll](https://github.com/sgt0/vs-placebo/actions/runs/24158358466/artifacts/6337091717)
-
-   If you cannot access GitHub, use [this mirror](https://mega.nz/file/eJAxDZxC#cChjkDlCfqAydnG23zV3ZX5toigG8mBpwXL6bPmUSk8) instead
-
-2. Locate your existing `libvs_placebo.dll`.
-
-   Example locations:
-
-   ```text
-   C:\Comp\.venv\Lib\site-packages\vapoursynth\plugins\libvs_placebo.dll
-   ```
-   ```text
-   C:\Users\USER\AppData\Local\Programs\Python\Python312\Lib\site-packages\vapoursynth\plugins\libvs_placebo.dll
-   ```
-
-3. Replace the existing DLL with the newly downloaded version.
-
-==-
-!!!
+```py
+clip1 = join(clip1, ewalanczossharp.scale(clip1.std.GPUUpload(), format=vs.YUV444PS, antiring=0.6).std.GPUDownload())
+```
 
 ### Frame Rate
 
@@ -220,58 +215,39 @@ clip1 = core.std.Crop(clip1, left=240, right=240, top=0, bottom=0)
 Sets the correct color information, should be used on sources with incorrect/missing metadata.
 
 ```py
-clip1 = Matrix.BT709.apply(clip1)
-clip1 = Transfer.BT709.apply(clip1)
-clip1 = Primaries.BT709.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = Primaries.BT709.apply(Transfer.BT709.apply(Matrix.BT709.apply(clip1)))
 ```
 ==- Example adjustments
 
 HD BD/WEB
 ```py
-clip1 = Matrix.BT709.apply(clip1)
-clip1 = Transfer.BT709.apply(clip1)
-clip1 = Primaries.BT709.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = Primaries.BT709.apply(Transfer.BT709.apply(Matrix.BT709.apply(clip1)))
 ```
 
 NTSC DVD
 ```py
-clip1 = Matrix.ST170_M.apply(clip1)
-clip1 = Transfer.BT601.apply(clip1)
-clip1 = Primaries.ST170_M.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = Primaries.ST170_M.apply(Transfer.BT601.apply(Matrix.ST170_M.apply(clip1)))
 ```
 
 PAL DVD
 ```py
-clip1 = Matrix.BT470_BG.apply(clip1)
-clip1 = Transfer.BT601.apply(clip1)
-clip1 = Primaries.BT470_BG.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = Primaries.BT470_BG.apply(Transfer.BT601.apply(Matrix.BT470_BG.apply(clip1)))
 ```
 
 HDR
 ```py
-clip1 = Matrix.BT2020_NCL.apply(clip1)
-clip1 = Transfer.ST2084.apply(clip1)
-clip1 = Primaries.BT2020.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = Primaries.BT2020.apply(Transfer.ST2084.apply(Matrix.BT2020_NCL.apply(clip1)))
 ```
 
-HD BD/WEB with incorrectly tagged matrix (Reds/green will look off)
+HD BD/WEB with incorrectly tagged matrix (Reds/greens will look off)
 ```py
-clip1 = Matrix.BT170_M.apply(clip1)
-clip1 = Transfer.BT709.apply(clip1)
-clip1 = Primaries.BT709.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = Primaries.BT709.apply(Transfer.BT709.apply(Matrix.ST170_M.apply(clip1)))
 ```
 
 HD BD/WEB with incorrectly converted matrix (Inverse of the above, use this if that method makes colors look worse)
 ```py
 clip1 = Point().resample(clip1, matrix=Matrix.ST170_M, format=vs.YUV444PS)
 clip1 = Matrix.BT709.apply(clip1)
-clip1 = ColorRange.LIMITED.apply(clip1)
 ```
 ===
 
@@ -280,12 +256,11 @@ clip1 = ColorRange.LIMITED.apply(clip1)
 Reverses Double-Range Compression to fix washed out colors.
 
 ```py
-clip1 = depth(clip1, range_in=ColorRange.LIMITED, range_out=ColorRange.FULL)
-clip1 = ColorRange.LIMITED.apply(clip1)
+clip1 = depth(Range.LIMITED.apply(depth(clip1, 16, range_in=Range.LIMITED, range_out=Range.FULL)), 32)
 ```
 Sets the range as full for incorrectly tagged sources to fix blown out highlights and crushed blacks.
 ```py
-clip1 = ColorRange.FULL.apply(clip1)
+clip1 = depth(Range.FULL.apply(depth(clip1, 16)),32)
 ```
 
 ### Clipping
@@ -300,9 +275,7 @@ Clip DV (Profile 5) source to SDR
 ```py
 clip1args = PlaceboTonemapOpts(source_colorspace=ColorSpace.DOVI, target_colorspace=ColorSpace.HDR10, use_dovi=True)
 clip1 = depth(core.placebo.Tonemap(depth(clip1, 16), **clip1args.vsplacebo_dict()), 32)
-clip1 = Matrix.BT2020_NCL.apply(clip1)
-clip1 = Transfer.ST2084.apply(clip1)
-clip1 = Primaries.BT2020.apply(clip1)
+clip1 = Primaries.BT2020.apply(Transfer.ST2084.apply(Matrix.BT2020_NCL.apply(clip1)))
 clip1 = Point().resample(clip1, matrix=Matrix.BT709, transfer=Transfer.BT709, primaries=Primaries.BT709, format=vs.YUV444PS)
 ```
 
@@ -316,9 +289,7 @@ Converts the dynamic range of the source (i.e. HDR/DV -> SDR).
 ```py
 clip1args = PlaceboTonemapOpts(source_colorspace=ColorSpace.HDR10, target_colorspace=ColorSpace.SDR, tone_map_function=Tonemap.Spline, gamut_mapping=Gamut.Perceptual, peak_detect=True, use_dovi=True, contrast_recovery=0.3 ,dst_max=100)
 clip1 = depth(core.placebo.Tonemap(depth(clip1, 16), **clip1args.vsplacebo_dict()), 32)
-clip1 = Matrix.BT709.apply(clip1)
-clip1 = Transfer.BT709.apply(clip1)
-clip1 = Primaries.BT709.apply(clip1)
+clip1 = Primaries.BT709.apply(Transfer.BT709.apply(Matrix.BT709.apply(clip1)))
 ```
 
 ### Gamma
@@ -329,25 +300,20 @@ Adjusts the gamma level of the video. *Should be used to fix the QuickTime gamma
 clip1 = core.std.Levels(clip1, gamma=0.88, planes=0)
 ```
 
-## Pixel format [!badge variant="danger" text="(Required)"]
-Converts to RGBS which is required for debanding and scaling
-```py
-clip1 = Point().resample(clip1, format=vs.RGBS)
-```
-
 ### Debanding
 
 Otherwise competitive sources with obvious banding should be debanded to see how they'd fare with [mpv's](/tutorials/mpv/) built-in deband filter. The debanded clip should *never* replace the original. Instead, it should be added as an additional node.
 
 ```py
-clip1 = core.placebo.Deband(clip1, planes=1|2|4, threshold=48 / 16.384, grain=32 / 8.192)
+clip1 = core.vszip.DebandPlacebo(clip1, threshold=48 / 16.384, grain=32 / 8.192)
 ```
 
 ### Scaling
 
 Upscales lower resolution sources to match the highest resolution source. **(Recommended)**
   ```py
-  clip1 = EwaLanczosSharp().scale(clip1, 1920, 1080, sigmoid=True, antiring=0.6)
+  clip1 = Point().resample(clip1, format=vs.RGBS)
+  clip1 = ewalanczossharp.scale(clip1, 3840, 2160, sigmoid=True, antiring=0.6)
   ```
 
 Downscales higher resolution sources to match a lower resolution source. **Only use this for demonstrative purposes**
@@ -389,13 +355,16 @@ vsview "C:\path\to\comp.py"
 
 1. Open the settings menu in the top left
 
-2. Under *Plugin - Comparison*, set the following:
-   - Set *Collection Name Template* to `{name} ({year}) - S01E01 - {vs_names}`
+2. Under *Plugins - Comparison*, set the following:
+   - Set *TMDB Format name* to `{name} ({year}) - S01E01 - {vs_names}`
    - Enter your [slow.pics](https://slow.pics) credentials (optional)
+
+3. Under *Timeline*
+   - Set *Display Mode* to `Time` (optional, but required for VFR)
 
 ==- Optional QoL Changes
 
-These are some subjective changes which making skimming around for manual frame selecting easier
+These are some subjective changes which make skimming around for manual frame selecting easier
 
 1. Open the settings menu in the top left
 
@@ -533,4 +502,37 @@ If you wish to manually set your keybinds, you can find them under *Settings* ->
 1. Animation Digital Network (ADN)
 1. HIDIVE (HIDI)
 
+==-
+
+## Checking for BD changes
+
+Similar to the main script but for comparing the differences between 2 sources, usually BD vs WEB. You'll want to do as little processing as possible since each step slows down the diffing process, which can take a while depending on your CPU. They must be synced first.
+
+This will show all the frames with differences, from which you can manually go through and select one example frame from each change. False positives like compression and lowpassing may show up which can be ignored (or showcased if that's your intention)
+
+==- :icon-file-code: Diff script
+
+
+```py
+from lvsfunc import FindDiff
+from vstools import vs, core, depth, Matrix, Transfer, Primaries, Range, FieldBased, ChromaLocation, join
+from vssource import FFMS2, LSMAS
+from vskernels import Point, EwaLanczosSharp, Hermite
+from vsdeinterlace import vfm, vdecimate
+from vsview import set_output
+ewalanczossharp = EwaLanczosSharp()
+ewalanczossharp.scale_function = core.vszip.Resample
+
+clip1 = FFMS2.source(r"C:\Paste\File\Path\Here.mkv")
+clip2 = FFMS2.source(r"C:\Paste\File\Path\Here.mkv")
+
+## clip1 = clip1[24:]
+
+fdiff = FindDiff()
+clip1_diff, clip2_diff, diff = fdiff.get_diff_full(clip1, clip2)
+
+set_output(clip1_diff, "FirstSourceName")
+set_output(clip2_diff, "SecondSourceName")
+set_output(diff, "Diff")
+```
 ==-
